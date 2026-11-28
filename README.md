@@ -41,7 +41,6 @@ chmod +x dynabook-fix.sh
 | `./dynabook-fix.sh` / `all` | 安装全部（默认） |
 | `./dynabook-fix.sh gpe6f` | **核心**：仅在挂起期间 mask GPE 6F，唤醒后 unmask |
 | `./dynabook-fix.sh wake` | 唤醒后恢复显示输出（systemd 用户服务，自动检测桌面） |
-| `./dynabook-fix.sh idle` | 仅检测到 Noctalia 时配置：5 分钟锁定 → 2 分钟息屏 → 15 分钟挂起 |
 | `./dynabook-fix.sh status` | 查看当前配置 |
 | `./dynabook-fix.sh remove` | 卸载并还原备份 |
 
@@ -52,6 +51,8 @@ chmod +x dynabook-fix.sh
 - Hyprland → `hyprctl dispatch dpms on`
 - X11 → `xset dpms force on`
 - 都检测不到则跳过（大多数桌面内核自己会恢复输出）
+
+> 脚本**不修改锁屏、息屏、挂起等空闲设置**——那些是桌面偏好，与本 BUG 无关，且各系统默认值不同。你的现有设置会原样保留。
 
 ## 验证
 

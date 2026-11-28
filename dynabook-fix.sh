@@ -12,27 +12,27 @@
 #   wake    Optional. Restore display output after resume, via a desktop-neutral
 #           systemd --user service. The actual command is auto-detected:
 #           niri / sway / Hyprland / X11 (xset); skipped if none is found.
-#   idle    Optional. Only when Noctalia is present: 5m lock -> 6m blank -> 15m suspend.
-#   all     gpe6f + wake + idle detected (default)
+#   all     gpe6f + wake (default)
 #   status  Show current state
 #   remove  Uninstall and restore backed-up files
 #
+# Idle/screen-off settings are intentionally left untouched: those are desktop
+# preferences, not part of this firmware bug, and defaults vary per system.
+#
 # Reference: https://github.com/soimy/dynabook-g83hs-acpi-fix
-# Usage: dynabook-fix.sh [all|gpe6f|wake|idle|status|remove]  (--help for details)
+# Usage: dynabook-fix.sh [all|gpe6f|wake|status|remove]  (--help for details)
 
 set -euo pipefail
 
 # Overridable paths (handy for testing on a copy): DYNABOOK_BACKUP_DIR,
 # DYNABOOK_SYS_HOOK, DYNABOOK_SYS_DROPIN, DYNABOOK_WAKE_SCRIPT,
-# DYNABOOK_USER_UNIT, DYNABOOK_NOCTALIA_CONF, DYNABOOK_NIRI_RESUME,
-# DYNABOOK_NIRI_CUSTOM.
+# DYNABOOK_USER_UNIT, DYNABOOK_NIRI_RESUME, DYNABOOK_NIRI_CUSTOM.
 BACKUP_DIR="${DYNABOOK_BACKUP_DIR:-$HOME/.local/share/dynabook-fix-backups}"
 MANIFEST="$BACKUP_DIR/manifest"
 SYS_HOOK="${DYNABOOK_SYS_HOOK:-/usr/lib/systemd/system-sleep/90-dynabook-gpe6f}"
 SYS_DROPIN="${DYNABOOK_SYS_DROPIN:-/etc/systemd/system/systemd-suspend.service.d/90-dynabook-gpe6f.conf}"
 WAKE_SCRIPT="${DYNABOOK_WAKE_SCRIPT:-$HOME/.local/bin/dynabook-resume-wake.sh}"
 USER_UNIT="${DYNABOOK_USER_UNIT:-$HOME/.config/systemd/user/dynabook-resume-wake.service}"
-NOCTALIA_CONF="${DYNABOOK_NOCTALIA_CONF:-$HOME/.config/noctalia/noctalia-config.toml}"
 # Legacy niri-specific watcher, cleaned up automatically when migrating.
 OLD_NIRI_RESUME="${DYNABOOK_NIRI_RESUME:-$HOME/.config/niri/scripts/niri-resume-wake.sh}"
 OLD_NIRI_CUSTOM="${DYNABOOK_NIRI_CUSTOM:-$HOME/.config/niri/__custom__.kdl}"
@@ -53,17 +53,19 @@ Modules:
   wake    Optional: re-power outputs after resume. Uses a desktop-neutral
           systemd --user service; the command is auto-detected from
           niri / sway / Hyprland / xset. Skipped when none is available.
-  idle    Optional: only if Noctalia is installed, set 5m lock / 6m blank / 15m suspend.
   all     Install core + detected optional modules (default).
   status  Show current configuration.
   remove  Uninstall everything and restore backed-up files.
 
-Usage: dynabook-fix.sh [all|gpe6f|wake|idle|status|remove]
+Idle/screen-off settings are intentionally left untouched: those are desktop
+preferences, not part of this firmware bug.
+
+Usage: dynabook-fix.sh [all|gpe6f|wake|status|remove]
   -h | --help | help   Show this text.
 
 Common overrides (for testing):
   DYNABOOK_BACKUP_DIR, DYNABOOK_SYS_HOOK, DYNABOOK_SYS_DROPIN,
-  DYNABOOK_WAKE_SCRIPT, DYNABOOK_USER_UNIT, DYNABOOK_NOCTALIA_CONF
+  DYNABOOK_WAKE_SCRIPT, DYNABOOK_USER_UNIT
 
 Note: the bug is firmware-level; macOS needs an OpenCore SSDT patch instead.
 EOF
@@ -275,67 +277,12 @@ remove_wake() {
 }
 
 # ---------------------------------------------------------------------------
-# 3. Optional: Noctalia idle chain (only if Noctalia is actually installed).
-# ---------------------------------------------------------------------------
-install_idle() {
-    if [[ ! -f "$NOCTALIA_CONF" ]] && ! command -v noctalia >/dev/null 2>&1; then
-        warn "Noctalia not found; skipping idle module"
-        return 0
-    fi
-    log "Configuring Noctalia idle chain"
-    need_cmd python3
-    [[ -f "$NOCTALIA_CONF" ]] || { warn "Noctalia config not found: $NOCTALIA_CONF"; return 0; }
-    backup_once "$NOCTALIA_CONF"
-    python3 - "$NOCTALIA_CONF" <<'PY'
-import pathlib, re, sys
-p = pathlib.Path(sys.argv[1]); s = p.read_text()
-def set_key(section, key, value):
-    global s
-    pat = re.compile(r'(?ms)^(\s*\[' + re.escape(section) + r'\]\s*\n)(.*?)(?=^\s*\[|\Z)')
-    m = pat.search(s)
-    if not m:
-        s = s.rstrip() + f'\n\n[{section}]\n    {key} = {value}\n'
-        return
-    body = m.group(2)
-    kpat = re.compile(r'(?m)^(\s*' + re.escape(key) + r'\s*=\s*)([^\n]+)')
-    if kpat.search(body):
-        body = kpat.sub(lambda mm: mm.group(1) + str(value), body, count=1)
-    else:
-        body = body.rstrip() + f'\n    {key} = {value}\n'
-    s = s[:m.start()] + m.group(1) + body + ('\n' if not body.endswith('\n') else '') + s[m.end():]
-# Timers are chained by behavior_order: 5m lock -> 6m screen-off -> 15m suspend.
-for section, key, value in [
-    ('idle.behavior.lock', 'enabled', 'true'),
-    ('idle.behavior.lock', 'timeout', '300.0'),
-    ('idle.behavior.screen-off', 'enabled', 'true'),
-    ('idle.behavior.screen-off', 'timeout', '360.0'),
-    ('idle.behavior.lock-and-suspend', 'enabled', 'true'),
-    ('idle.behavior.lock-and-suspend', 'timeout', '900.0'),
-]:
-    set_key(section, key, value)
-p.write_text(s)
-print('Updated Noctalia idle settings')
-PY
-    if command -v noctalia >/dev/null 2>&1; then
-        noctalia config validate "$NOCTALIA_CONF" >/dev/null 2>&1 || warn "Noctalia config validation failed"
-        noctalia msg config-reload >/dev/null 2>&1 || warn "Noctalia config reload failed"
-    fi
-    log "Idle chain: 5m lock -> 6m blank -> 15m suspend"
-}
-
-remove_idle() {
-    log "Restoring Noctalia config"
-    restore_backup "$NOCTALIA_CONF"
-}
-
-# ---------------------------------------------------------------------------
 status() {
     echo "GPE 6F hook:   $([[ -f "$SYS_HOOK" ]] && echo installed || echo missing)"
     echo "GPE 6F state:  $(cat /sys/firmware/acpi/interrupts/gpe6F 2>/dev/null | tr '\n' ' ' || echo unavailable)"
     echo "Wake command:  $(detect_display_cmd || true)"
     echo "Wake script:   $([[ -f "$WAKE_SCRIPT" ]] && echo installed || echo missing)"
     echo "Wake service:  $(command -v systemctl >/dev/null 2>&1 && systemctl --user is-enabled dynabook-resume-wake.service 2>/dev/null || echo unknown)"
-    echo "Noctalia idle: $(command -v noctalia >/dev/null 2>&1 && noctalia msg config-get idle.behavior.screen-off.timeout 2>/dev/null || echo not-installed)"
 }
 
 # ---------------------------------------------------------------------------
@@ -343,17 +290,14 @@ case "${1:-all}" in
     all)
         install_gpe6f
         install_wake
-        install_idle
         status
         ;;
     gpe6f)  install_gpe6f ;;
     wake)   install_wake ;;
-    idle)   install_idle ;;
     status) status ;;
     remove)
         remove_gpe6f
         remove_wake
-        remove_idle
         if [[ -d "$BACKUP_DIR" ]]; then
             find "$BACKUP_DIR" -maxdepth 1 -type f -delete 2>/dev/null || true
             rmdir "$BACKUP_DIR" 2>/dev/null || true
