@@ -12,7 +12,7 @@
 #   wake    Optional. Restore display output after resume, via a desktop-neutral
 #           systemd --user service. The actual command is auto-detected:
 #           niri / sway / Hyprland / X11 (xset); skipped if none is found.
-#   idle    Optional. Only when Noctalia is present: 5m lock -> 2m blank -> 15m suspend.
+#   idle    Optional. Only when Noctalia is present: 5m lock -> 6m blank -> 15m suspend.
 #   all     gpe6f + wake + idle detected (default)
 #   status  Show current state
 #   remove  Uninstall and restore backed-up files
@@ -53,7 +53,7 @@ Modules:
   wake    Optional: re-power outputs after resume. Uses a desktop-neutral
           systemd --user service; the command is auto-detected from
           niri / sway / Hyprland / xset. Skipped when none is available.
-  idle    Optional: only if Noctalia is installed, set 5m lock / 2m blank / 15m suspend.
+  idle    Optional: only if Noctalia is installed, set 5m lock / 6m blank / 15m suspend.
   all     Install core + detected optional modules (default).
   status  Show current configuration.
   remove  Uninstall everything and restore backed-up files.
@@ -303,11 +303,12 @@ def set_key(section, key, value):
     else:
         body = body.rstrip() + f'\n    {key} = {value}\n'
     s = s[:m.start()] + m.group(1) + body + ('\n' if not body.endswith('\n') else '') + s[m.end():]
+# Timers are chained by behavior_order: 5m lock -> 6m screen-off -> 15m suspend.
 for section, key, value in [
     ('idle.behavior.lock', 'enabled', 'true'),
     ('idle.behavior.lock', 'timeout', '300.0'),
     ('idle.behavior.screen-off', 'enabled', 'true'),
-    ('idle.behavior.screen-off', 'timeout', '120.0'),
+    ('idle.behavior.screen-off', 'timeout', '360.0'),
     ('idle.behavior.lock-and-suspend', 'enabled', 'true'),
     ('idle.behavior.lock-and-suspend', 'timeout', '900.0'),
 ]:
@@ -319,7 +320,7 @@ PY
         noctalia config validate "$NOCTALIA_CONF" >/dev/null 2>&1 || warn "Noctalia config validation failed"
         noctalia msg config-reload >/dev/null 2>&1 || warn "Noctalia config reload failed"
     fi
-    log "Idle chain: 5m lock -> 2m blank -> 15m suspend"
+    log "Idle chain: 5m lock -> 6m blank -> 15m suspend"
 }
 
 remove_idle() {
